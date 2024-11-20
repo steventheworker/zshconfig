@@ -1,9 +1,19 @@
 #!/bin/sh
 
+#history:    --to do:  make sure commands starting w/ ANYTHING in HISTORY_IGNORE can still be logged (eg: git log -p, anything starting with: h/m/s, etc.)
 HISTFILE="$ZDOTDIR"/.zsh_history
 HISTSIZE=1000000
 SAVEHIST=1000000
+#HISTDUP=erase # keep only most recent occurrence of command (if duplicate, delete old)
+export HISTORY_IGNORE="(history|h|clear|exit|pwd|git status|git log|git log --oneline|date|tree|ls|ll|la|ls -A|ls -A .|cd ./|cd -|cd ..|sudo reboot|shutdown|m|s|dev|stevia|* --help)"
+#export HISTIGNORE="ls:pwd:h:history"
+#export HISTORY_IGNORE="(ls|cd|pwd|exit|sudo reboot|history|cd -|cd ..)"
+setopt appendhistory # ensure history is on (on by default)
+setopt hist_ignore_space # ignore commands starting with a space
+setopt sharehistory # sync history across tabs/sessions
+#setopt hist_ignore_dups # ignore if duplicate of last line
 
+# misc.
 export PATH="$HOME/.local/bin":$PATH
 #export MANPAGER='nvim +Man!'
 export MANPAGER="nvim -c 'set ft=man' -"
