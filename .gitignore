@@ -1,0 +1,7 @@
+.DS_Store
+.zcompdump
+plugins/
+.idea/
+.vscode/
+.zsh_sessions/
+.zsh_history
