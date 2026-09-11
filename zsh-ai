@@ -1,4 +1,5 @@
 alias a="pi"
+alias sgptr="pi --no-session"
 alias q="sgpt"
 alias sgpt-model="~/.config/shell_gpt/sgpt-model.sh"
 alias sgptr-model="sgpt-model"
@@ -65,35 +66,115 @@ goto() {
   fi
 
   local skill_file="$HOME/.pi/agent/skills/goto/SKILL.md"
+  local extension_file="$HOME/.zshconfig/goto-pi-extension.ts"
   local output_file="${TMPDIR:-/tmp}/goto.$$.${RANDOM}.out"
+  local status_file="${output_file}.status"
+  local settled_file="${output_file}.settled"
+  local release_file="${output_file}.release"
+  local tmux_session="goto-${$}-${RANDOM}"
   local request="$*"
   local goto_json fallback_path fallback_line target line
+  local pi_status wait_count=0
 
-  # Print mode lets the shell regain control after the agent has located the target.
-  # --skill loads the manual skill; @SKILL.md makes its full procedure available in
-  # the one-shot prompt because skill commands are an interactive-mode feature.
-  command pi \
-   --model 'llamacpp_m4/Ling-3.0-tiny' \
-    --no-session \
-    --skill "$skill_file" \
-    --append-system-prompt 'Goto output contract: after searching, return exactly one line of valid JSON prefixed with GOTO_JSON:. No explanation, Markdown, code fence, or extra text.' \
-    -p -- \
-    "@$skill_file" \
-    "Follow the goto skill. Locate this request in the current repository: $request. Your final response must be exactly one GOTO_JSON line." \
-    2>&1 | tee "$output_file"
-  local pi_status=${pipestatus[1]}
+  if [[ ! -f "$skill_file" || ! -f "$extension_file" ]]; then
+    print -u2 "goto: missing skill or extension: $skill_file / $extension_file"
+    return 1
+  fi
+
+  # Run Pi's actual interactive TUI in a detached, uniquely named tmux session.
+  # The extension marks agent_settled while Pi is still alive. We capture the
+  # rendered TUI at that point, then send Ctrl-D to make the one-shot run exit.
+  local runner='
+    emulate -L zsh
+    export GOTO_SETTLED_FILE="$5"
+    command pi \
+      --model "llamacpp_m4/Ling-3.0-tiny" \
+      --tui-mode regular \
+      --extension "$1" \
+      --skill "$2" \
+      --append-system-prompt "Goto output contract: after searching, return exactly one line of valid JSON prefixed with GOTO_JSON:. No explanation, Markdown, code fence, or extra text." \
+      -- \
+      "@$2" \
+      "Follow the goto skill. Locate this request in the current repository: $3. Your final response must be exactly one GOTO_JSON line."
+    local pi_status=$?
+    print -r -- "$pi_status" >| "$4"
+    while [[ ! -e "$6" ]]; do
+      sleep 0.05
+    done
+    rm -f "$6"
+    exit "$pi_status"
+  '
+
+  rm -f "$output_file" "$status_file" "$settled_file" "$release_file"
+  if ! command tmux new-session -d -s "$tmux_session" -c "$PWD" -- \
+      zsh -c "$runner" goto-runner "$extension_file" "$skill_file" "$request" "$status_file" "$settled_file" "$release_file"; then
+    rm -f "$output_file" "$status_file" "$settled_file" "$release_file"
+    print -u2 'goto: could not create the tmux session'
+    return 1
+  fi
+  print -u2 "goto: Pi TUI running in tmux session $tmux_session (attach with: tmux attach -t $tmux_session)"
+
+  # Wait for the agent turn to settle, not for Pi itself to exit. This leaves
+  # the TUI available for inspection and lets us capture it before shutdown.
+  while [[ ! -s "$settled_file" ]]; do
+    if ! command tmux has-session -t "$tmux_session" 2>/dev/null; then
+      print -u2 "goto: tmux session $tmux_session exited before agent_settled"
+      rm -f "$output_file" "$status_file" "$settled_file" "$release_file"
+      return 1
+    fi
+    sleep 0.1
+  done
+  # Give the TUI one render tick to paint the settled assistant response.
+  sleep 0.1
+
+  if ! command tmux capture-pane -p -J -t "$tmux_session:0" -S - >| "$output_file"; then
+    command tmux kill-session -t "$tmux_session" 2>/dev/null || true
+    rm -f "$output_file" "$status_file" "$settled_file" "$release_file"
+    print -u2 'goto: could not read the tmux session output'
+    return 1
+  fi
+
+  # Ctrl-D is handled by Pi's normal TUI exit path. The wrapper records the
+  # resulting exit status and waits so the pane cannot disappear before capture.
+  command tmux send-keys -t "$tmux_session:0" C-d
+  while [[ ! -s "$status_file" ]]; do
+    if ! command tmux has-session -t "$tmux_session" 2>/dev/null; then
+      print -u2 "goto: tmux session $tmux_session exited without a status"
+      rm -f "$output_file" "$status_file" "$settled_file" "$release_file"
+      return 1
+    fi
+    sleep 0.1
+  done
+  pi_status=$(<"$status_file")
+  : >| "$release_file"
+  while (( wait_count < 50 )); do
+    command tmux has-session -t "$tmux_session" 2>/dev/null || break
+    sleep 0.05
+    (( wait_count++ ))
+  done
+  command tmux kill-session -t "$tmux_session" 2>/dev/null || true
+  rm -f "$status_file" "$settled_file" "$release_file"
 
   if (( pi_status != 0 )); then
     rm -f "$output_file"
     return "$pi_status"
   fi
 
-  # Pi can decorate or prefix streamed output differently across runs. Extract the
+  # Pi can decorate or prefix rendered output differently across runs. Extract the
   # JSON object instead of requiring GOTO_JSON to begin at column one.
-  goto_json="$(command perl -ne '
+  goto_json="$(command perl -0777 -ne '
     s/\e\[[0-?]*[ -\/]*[@-~]//g;
-    s/\r/\n/g;
-    while (/GOTO_JSON:\s*(\{[^}\r\n]*\})/g) { print "$1\n" }
+    s/\r//g;
+    while (/GOTO_JSON:\s*(\{.*?\})/sg) {
+      my $json = $1;
+      # tmux capture-pane can insert a newline and indentation at the
+      # the terminal visual wrap point, including inside a quoted path.
+      $json =~ s/\n[ \t]*//g;
+      # Narrow terminal wrapping can split the fixed JSON property names too.
+      $json =~ s/"l\s*i\s*n\s*e"/"line"/g;
+      $json =~ s/"p\s*a\s*t\s*h"/"path"/g;
+      print "$json\n";
+    }
   ' "$output_file" | command tail -n 1)"
 
   # Small local models sometimes provide a useful Markdown answer but omit the
