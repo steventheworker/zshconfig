@@ -1,0 +1,143 @@
+alias a="pi"
+alias q="sgpt"
+alias sgpt-model="~/.config/shell_gpt/sgpt-model.sh"
+alias sgptr-model="sgpt-model"
+alias qmodel="sgpt-model"
+function sgptr() {
+  if [ "$#" -ne 0 ]; then
+    text="$*"
+    osascript -e "tell application \"iTerm\" to tell current session of current tab of current window to write text \"$text\""
+  fi
+  echo -ne "\033]0;gpt:$text\007" # change iterm2 title
+
+  # prevent active --repl history override (from using the same name (i.e. running sgpt --repl temp every time, when one of the old --repl temp's may still be open) # https://github.com/TheR1D/shell_gpt/issues/689
+  local timestamp=$(date +%s)
+  local random_number=$RANDOM
+  sgpt --repl "${timestamp}_${random_number}"
+}
+
+function qc() {
+  local random_number=$RANDOM
+  local chat="${random_number}"
+  if [ "$#" -eq 1 ]; then
+    q --chat "${chat}" "$1"
+  elif [ "$#" -eq 2 ]; then
+    q --chat "$1" "$2"
+    chat="$1"
+  else
+    echo "Error: Function requires 1 or 2 arguments, got $#"
+    return 1
+  fi
+  echo "\nqc \"${chat}\" \"\""
+}
+
+alias qls="q --list-chats && echo \"\ndelete chat: qrm <chat>\ndelete all chats: qls | xargs rm\""
+alias ql="qls"
+alias qcat="q --show-chat"
+
+qrm() {
+  if [ -z "$1" ]; then
+    echo "Usage: myfunc <filename_or_path>"
+    return 1
+  fi
+
+  # Find match via qls, or fall back directly to $1 if given a direct full path
+  local target
+  target=$(qls | grep -F "$1" | head -n 1)
+
+  if [ -n "$target" ]; then
+    rm "$target"
+  elif [ -e "$1" ]; then
+    rm "$1"
+  else
+    echo "No matching file found for: $1"
+  fi
+}
+
+# Locate a requested symbol/behavior, then open the result in nvim at its exact line.
+goto() {
+  emulate -L zsh
+  setopt localoptions pipefail
+
+  if (( $# == 0 )); then
+    print -u2 'Usage: goto "description of the code location"'
+    return 2
+  fi
+
+  local skill_file="$HOME/.pi/agent/skills/goto/SKILL.md"
+  local output_file="${TMPDIR:-/tmp}/goto.$$.${RANDOM}.out"
+  local request="$*"
+  local goto_json fallback_path fallback_line target line
+
+  # Print mode lets the shell regain control after the agent has located the target.
+  # --skill loads the manual skill; @SKILL.md makes its full procedure available in
+  # the one-shot prompt because skill commands are an interactive-mode feature.
+  command pi \
+   --model 'llamacpp_m4/Ling-3.0-tiny' \
+    --no-session \
+    --skill "$skill_file" \
+    --append-system-prompt 'Goto output contract: after searching, return exactly one line of valid JSON prefixed with GOTO_JSON:. No explanation, Markdown, code fence, or extra text.' \
+    -p -- \
+    "@$skill_file" \
+    "Follow the goto skill. Locate this request in the current repository: $request. Your final response must be exactly one GOTO_JSON line." \
+    2>&1 | tee "$output_file"
+  local pi_status=${pipestatus[1]}
+
+  if (( pi_status != 0 )); then
+    rm -f "$output_file"
+    return "$pi_status"
+  fi
+
+  # Pi can decorate or prefix streamed output differently across runs. Extract the
+  # JSON object instead of requiring GOTO_JSON to begin at column one.
+  goto_json="$(command perl -ne '
+    s/\e\[[0-?]*[ -\/]*[@-~]//g;
+    s/\r/\n/g;
+    while (/GOTO_JSON:\s*(\{[^}\r\n]*\})/g) { print "$1\n" }
+  ' "$output_file" | command tail -n 1)"
+
+  # Small local models sometimes provide a useful Markdown answer but omit the
+  # contract. Recover the common File/Line form without trusting arbitrary prose.
+  if [[ -z "$goto_json" ]]; then
+    fallback_path="$(command perl -ne '
+      s/\e\[[0-?]*[ -\/]*[@-~]//g; s/\r//g;
+      if (/^\s*\*{0,2}(?:File|Path)[^\/\r\n]*`([^`]+)`/i) { print "$1\n"; next }
+      if (/^\s*\*{0,2}(?:File|Path)[^\/\r\n]*(\/[^\r\n`*]+)/i) { print "$1\n" }
+    ' "$output_file" | command tail -n 1)"
+    fallback_line="$(command perl -ne '
+      s/\e\[[0-?]*[ -\/]*[@-~]//g; s/\r//g;
+      if (/\*{0,2}Line\s+(\d+):?\*{0,2}\s*:?/i) { print "$1\n"; next }
+      if (/\*{0,2}Line:??\*{0,2}\s*:?[[:space:]]*(\d+)/i) { print "$1\n" }
+    ' "$output_file" | command tail -n 1)"
+    if [[ -n "$fallback_path" && -n "$fallback_line" ]]; then
+      goto_json="$(jq -cn --arg path "$fallback_path" --arg line "$fallback_line" \
+        '{path: $path, line: ($line | tonumber)}')"
+      print -u2 'goto: agent omitted GOTO_JSON; recovered its File/Line result'
+    fi
+  fi
+
+  rm -f "$output_file"
+
+  if [[ -z "$goto_json" ]]; then
+    print -u2 'goto: the agent did not return a verified jump target'
+    return 1
+  fi
+  if ! jq -e '(.path | type == "string") and (.line | type == "number" and floor == .)' \
+      >/dev/null 2>&1 <<< "$goto_json"; then
+    print -u2 "goto: invalid jump target: $goto_json"
+    return 1
+  fi
+
+  target="$(jq -r '.path' <<< "$goto_json")"
+  line="$(jq -r '.line' <<< "$goto_json")"
+  [[ "$target" == /* ]] || target="$PWD/$target"
+  target="${target:A}"
+
+  if [[ ! -f "$target" || ! "$line" == <-> || "$line" -lt 1 ]]; then
+    print -u2 "goto: target is invalid: $target:$line"
+    return 1
+  fi
+
+  command nvim "+$line" -- "$target"
+}
+

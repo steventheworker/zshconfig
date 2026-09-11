@@ -43,17 +43,15 @@ zsh_add_completion "esc/conda-zsh-completion" false
 # More completions https://github.com/zsh-users/zsh-completions
 
 # Key-bindings
-bindkey -s '^o' 'ranger^M'
-bindkey -s '^f' 'zi^M'
-bindkey -s '^s' 'ncdu^M'
-# bindkey -s '^n' 'nvim $(fzf)^M'
-# bindkey -s '^v' 'nvim\n'
-bindkey -s '^z' 'zi^M'
-bindkey '^[[P' delete-char
-bindkey "^p" up-line-or-beginning-search # Up
-bindkey "^n" down-line-or-beginning-search # Down
-bindkey "^k" up-line-or-beginning-search # Up
-bindkey "^j" down-line-or-beginning-search # Down
+bindkey -s 'ø' 'out=$(fzf) && [ -n "$out" ] && nvim "$out"^M' # opt + o (open file) only do nvim "$x" if $x not empty
+bindkey -s '^n' 'nvim .^M' # oil (new folders/files or enter nvim)
+bindkey -s '^z' 'zi^M' # zoxide
+bindkey -s '®' 'recentDirOrWksp^M' # cd or it2-workspace via zoxide (was: it2 "$(zoxide query -i)" / zi)
+# bindkey '^[[P' delete-char
+# bindkey "^p" up-line-or-beginning-search # Up
+# bindkey "^n" down-line-or-beginning-search # Down
+# bindkey "^k" up-line-or-beginning-search # Up
+# bindkey "^j" down-line-or-beginning-search # Down
 bindkey -r "^u"
 bindkey -r "^d"
 

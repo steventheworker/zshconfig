@@ -5,9 +5,15 @@ HISTFILE="$ZDOTDIR"/.zsh_history
 HISTSIZE=1000000
 SAVEHIST=1000000
 #HISTDUP=erase # keep only most recent occurrence of command (if duplicate, delete old)
-export HISTORY_IGNORE="(history|h|clear|exit|pwd|git status|git log|git log --oneline|date|tree|ls|ll|la|ls -A|ls -A .|cd ./|cd -|cd ..|sudo reboot|shutdown|m|s|dev|stevia|* --help)"
-#export HISTIGNORE="ls:pwd:h:history"
-#export HISTORY_IGNORE="(ls|cd|pwd|exit|sudo reboot|history|cd -|cd ..)"
+HISTTIMEFORMAT=""  # disable timestamp in history
+# to do:   still want to keep auto-complete on: (after autocompleting, entry is removed! so we cannot keep a single instance in the history...)
+  # git log --oneline
+  # git status
+  # sudo reboot
+  # stevia
+  # sgpt --repl temp
+
+export HISTORY_IGNORE="(oop|oop *|history|h|clear|exit|pwd|git status|gs|git diff|git log|gl|git log --oneline|date|ls|l|ll|la|lsa|ls -A|ls -A .|cd ./|cd -|cd ..|..|-|cd -|sudo reboot|shutdown|m|s|dev|stevia|pi|a|sgpt --repl temp|sgptr|qls|ql|qcat|node|python|php|zi|* --help|* --version)"
 setopt appendhistory # ensure history is on (on by default)
 setopt hist_ignore_space # ignore commands starting with a space
 setopt sharehistory # sync history across tabs/sessions
