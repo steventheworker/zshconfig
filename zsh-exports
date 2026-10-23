@@ -21,6 +21,7 @@ setopt sharehistory # sync history across tabs/sessions
 
 # misc.
 export PATH="$HOME/.local/bin":$PATH
+export PATH="$HOME/.zshconfig/ai/bin":$PATH
 #export MANPAGER='nvim +Man!'
 export MANPAGER="nvim -c 'set ft=man' -"
 export MANWIDTH=999

@@ -1,5 +1,4 @@
 #!/bin/sh
-alias "/model"="llama-model"
 alias h="history"
 alias l='ls -A1' # 1 item per row 
 
@@ -279,7 +278,7 @@ alias git nuke="git reset HEAD --hard && git clean -fdx"
 alias gl="git log --color --graph --pretty=format:'%Cred%h%Creset -%C(yellow)%d%Creset %s %Cgreen(%cr) %C(bold blue)<%an>%Creset' --abbrev-commit" # includes tags
 alias glf="git log --format=fuller"
 alias gi="git init"
-alias gh="git add -p" # • y: Stage this hunk • n: Do not stage this hunk • q: Quit; do not stage this hunk nor any of the remaining ones • a: Stage this hunk and all the remaining ones • d: Do not stage this hunk nor any of the remaining ones • s: Split the hunk into smaller ones • e: Manually edit the current hunk • ?: Display help
+alias hunk="git add -p" # • y: Stage this hunk • n: Do not stage this hunk • q: Quit; do not stage this hunk nor any of the remaining ones • a: Stage this hunk and all the remaining ones • d: Do not stage this hunk nor any of the remaining ones • s: Split the hunk into smaller ones • e: Manually edit the current hunk • ?: Display help
 # git add: bare 'ga' → `git add -A .`, otherwise passes args through as `git add <args>`
 ga() { if (( $# )); then git add -- "$@"; else git add -A .; fi }
 alias gc='GIT_EDITOR="nvim +startinsert" git commit' # autostart git commit in edit/insert mode 
@@ -391,9 +390,25 @@ timer() {
     sleep 0.25
     done
 }
-alias t="timer"
+t() {
+    if [ $# -eq 0 ]; then
+        timer
+    else
+        tmux "$@"
+    fi
+}
 
 if [ -f "$HOME/.zshconfig/zsh-ai" ]; then
     source "$HOME/.zshconfig/zsh-ai"
 fi
 
+alias house-install="~/scripts/shell/house-install"
+
+quick_note() {
+    local timestamp="$(date '+%Y-%m-%d_%H-%M-%S')"
+    local file_name=".vi/$(basename "$PWD")-${timestamp}.md"
+    local containing_folder="$HOME/Documents"
+    local file_path="$containing_folder/$file_name"
+    cd $(printf '%q' "$containing_folder") && vi $(printf '%q' "$file_name")
+}
+alias "/q"="quick_note"

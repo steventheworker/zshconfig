@@ -5,3 +5,5 @@ plugins/
 .vscode/
 .zsh_sessions/
 .zsh_history
+ai/gotomodel
+ai/settings
