@@ -1,4 +1,5 @@
 #!/bin/sh
+alias nano="vi"
 alias h="history"
 alias l='ls -A1' # 1 item per row 
 
@@ -169,7 +170,7 @@ PERL
 }
 
 alias ll='ls -lah --color=auto' # long all human-readable (kb mb)
-alias f='fzf' # alias f='zi'
+f() { rg --hidden --smart-case "$@" } 
 alias zsh-update-plugins="find "$ZDOTDIR/plugins" -type d -exec test -e '{}/.git' ';' -print0 | xargs -I {} -0 git -C {} pull -q"
 
 # Colorize grep output (good for log files)
