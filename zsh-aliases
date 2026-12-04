@@ -1,203 +1,14 @@
 #!/bin/sh
+alias zsh-update-plugins="find "$ZDOTDIR/plugins" -type d -exec test -e '{}/.git' ';' -print0 | xargs -I {} -0 git -C {} pull -q"
 alias nano="vi"
 alias h="history"
 alias l='ls -A1' # 1 item per row 
-
-# Remove commands from the history file without changing the shell's history list.
-# `oop` itself is ignored so it does not become the next command to remove.
-case ${HISTORY_IGNORE:-} in
-    *oop*) ;;
-    *) export HISTORY_IGNORE="${HISTORY_IGNORE:+${HISTORY_IGNORE}|}oop(| *)" ;;
-esac
-
-oop() {
-    emulate -L zsh
-
-    # History may contain bytes that are invalid in the current UTF-8 locale.
-    # Keep awk in byte mode for the entire function, not just one invocation.
-    local LC_ALL=C
-    export LC_ALL
-
-    local histfile=${HISTFILE:-$HOME/.zsh_history}
-    local count match raw_targets targets rewritten line
-    local first_event last_event current_line
-
-    if [[ ! -f $histfile || ! -r $histfile || ! -w $histfile ]]; then
-        print -u2 "oop: history file is not writable: $histfile"
-        return 1
-    fi
-
-    if (( $# == 0 )); then
-        count=1
-    elif (( $# == 1 )) && [[ $1 == <-> ]]; then
-        count=$1
-        if (( count == 0 )); then
-            print -u2 'oop: count must be greater than zero'
-            return 1
-        fi
-    else
-        match="$*"
-        if [[ -z $match ]]; then
-            print -u2 'oop: match string must not be empty'
-            return 1
-        fi
-    fi
-
-    rewritten=$(command mktemp "${histfile}.oop.XXXXXX") || {
-        print -u2 'oop: could not create a temporary history file'
-        return 1
-    }
-
-    if [[ -n ${match:-} ]]; then
-        # Use Perl in raw mode: history can contain bytes that are invalid
-        # UTF-8, which makes macOS awk fail even when LC_ALL=C is set.
-        # Match the complete command line, not a substring of it.
-        OOP_MATCH=$match command perl -C0 -e '
-            binmode ARGV, ":raw";
-            binmode STDOUT, ":raw";
-            my $match = $ENV{"OOP_MATCH"};
-            while (my $line = <>) {
-                (my $command = $line) =~ s/^(?:: ?)?[0-9]+:[0-9]+;//;
-                $command =~ s/\n\z//;
-                print $line unless $command eq $match;
-            }
-        ' "$histfile" >| "$rewritten" || {
-            command rm -f "$rewritten"
-            print -u2 'oop: could not filter the history file'
-            return 1
-        }
-    else
-        raw_targets=$(command mktemp "${histfile}.oop-targets.XXXXXX") || {
-            command rm -f "$rewritten"
-            print -u2 'oop: could not create a temporary target file'
-            return 1
-        }
-        targets=$(command mktemp "${histfile}.oop-targets-filtered.XXXXXX") || {
-            command rm -f "$rewritten" "$raw_targets"
-            print -u2 'oop: could not create a temporary target file'
-            return 1
-        }
-
-        # HISTORY_IGNORE keeps `oop` out of the file. It can still be the
-        # current fc event, so detect and step past it before selecting the
-        # last N commands. zsh's negative fc syntax is not a count; use IDs.
-        last_event=$HISTCMD
-        current_line=$(builtin fc -ln "$last_event" 2>/dev/null)
-        if [[ $current_line == oop || $current_line == 'oop '* ]]; then
-            (( last_event-- ))
-        fi
-        first_event=$(( last_event - count + 1 ))
-        builtin fc -ln "$first_event" "$last_event" >| "$raw_targets" || {
-            command rm -f "$rewritten" "$raw_targets" "$targets"
-            print -u2 'oop: not enough commands in the session history'
-            return 1
-        }
-
-        # Do not remove an older matching line when a command was itself
-        # excluded from the history file (for example by HISTORY_IGNORE).
-        while IFS= read -r line; do
-            [[ -z $line ]] && continue
-            [[ $line == ' '* ]] && continue
-            if [[ -n ${HISTORY_IGNORE:-} && $line = ${~HISTORY_IGNORE} ]]; then
-                continue
-            fi
-            print -r -- "$line" >> "$targets"
-        done < "$raw_targets"
-
-        command rm -f "$raw_targets"
-
-        if [[ ! -s $targets ]]; then
-            command rm -f "$rewritten" "$targets"
-            return 0
-        fi
-
-        # Remove the latest occurrence for each target. This handles repeated
-        # commands and avoids deleting an older duplicate when possible.
-        # Read and write raw bytes so malformed UTF-8 cannot abort the
-        # rewrite. Keep the original record when it is not being removed.
-        command perl -C0 - "$targets" "$histfile" >| "$rewritten" <<'PERL'
-use strict;
-use warnings;
-
-my ($targets_path, $history_path) = @ARGV;
-my %wanted;
-
-open my $targets, '<:raw', $targets_path or die "$targets_path: $!";
-while (my $line = <$targets>) {
-    $line =~ s/\n\z//;
-    $wanted{$line}++;
-}
-close $targets or die "$targets_path: $!";
-
-open my $history, '<:raw', $history_path or die "$history_path: $!";
-my @records = <$history>;
-close $history or die "$history_path: $!";
-
-my @remove;
-for (my $i = $#records; $i >= 0; $i--) {
-    my $command = $records[$i];
-    $command =~ s/\n\z//;
-    $command =~ s/^(?:: ?)?[0-9]+:[0-9]+;//;
-    if ($wanted{$command}) {
-        $wanted{$command}--;
-        $remove[$i] = 1;
-    }
-}
-
-binmode STDOUT, ':raw';
-for (my $i = 0; $i <= $#records; $i++) {
-    print $records[$i] unless $remove[$i];
-}
-PERL
-        if (( $? != 0 )); then
-            command rm -f "$rewritten" "$targets"
-            print -u2 'oop: could not rewrite the history file'
-            return 1
-        fi
-        command rm -f "$targets"
-    fi
-
-    if command cmp -s "$histfile" "$rewritten"; then
-        command rm -f "$rewritten"
-        return 0
-    fi
-
-    command mv "$rewritten" "$histfile" || {
-        command rm -f "$rewritten"
-        print -u2 "oop: could not replace $histfile"
-        return 1
-    }
-}
-
 alias ll='ls -lah --color=auto' # long all human-readable (kb mb)
-f() { rg --hidden --smart-case "$@" } 
-alias zsh-update-plugins="find "$ZDOTDIR/plugins" -type d -exec test -e '{}/.git' ';' -print0 | xargs -I {} -0 git -C {} pull -q"
+alias df='df -h'     # human-readable sizes
 
-# Colorize grep output (good for log files)
-alias grep='grep --color=auto'
-alias egrep='egrep --color=auto'
-alias fgrep='fgrep --color=auto'
-
-# confirm before overwriting something
-alias cp="cp -i"
+alias cp="cp -i" # confirm before overwriting something
 alias mv='mv -i'
 alias rm='rm -i'
-
-# easier to read disk
-alias df='df -h'     # human-readable sizes
-alias free='free -m' # show sizes in MB
-
-# get top process eating memory
-alias psmem='ps auxf | sort -nr -k 4 | head -5'
-
-# get top process eating cpu ##
-alias pscpu='ps auxf | sort -nr -k 3 | head -5'
-
-# gpg encryption
-# verify signature for isos
-alias gpg-check="gpg2 --keyserver-options auto-key-retrieve --verify"
-# receive the key of a developer
-alias gpg-retrieve="gpg2 --keyserver-options auto-key-retrieve --receive-keys"
 
 case "$(uname -s)" in
 
@@ -218,210 +29,34 @@ CYGWIN* | MINGW32* | MSYS* | MINGW*)
 	;;
 esac
 
-# editors
-# `sudo vi` with alias doesn't use nvim, workaround: Create symlinks in /usr/local/bin (which is in sudo's default PATH) # sudo ln -s $(which nvim) /usr/local/bin/vi # sudo ln -s $(which nvim) /usr/local/bin/vim
-it2() {
-    osascript ~/scripts/applescript/iTerm-workspace.applescript "$@"
-}
-
-# zoxide pick → cd if it's not an it2 workspace, otherwise run it2 as usual.
-# Same workspace check as iTerm-workspace.applescript (both call it2-workspace-script.sh).
-recentDirOrWksp() {
-    local dir
-    dir="$(zoxide query -i)" || return 1
-    [[ -z "$dir" ]] && return 1
-    if [[ -n "$(/Users/super/scripts/applescript/it2-workspace-script.sh "$dir")" ]]; then
-        it2 "$dir"
-    else
-        cd "$dir" || return 1
-    fi
-}
-alias playground="it2 ~/proj/py/notebook-playground"
-alias backend="it2 ~/proj/py/steventheworker"
-alias frontend="it2 ~/proj/tsx/portfolio"
-alias pico="it2 ~/proj/obj-c/PicoHook"
-
-alias userjs="it2 \"/Users/super/Library/Mobile Documents/com~apple~CloudDocs/safari-userscripts\""
-alias cursor="open -a /Applications/MyApps/dev/Cursor.app/Contents/MacOS/Cursor"
-alias code="codium"
-alias xcode="open -a Xcode"
-# alias storm="webstorm"
-alias storm="open -a /Users/super/Applications/PhpStorm.app/Contents/MacOS/phpstorm"
-alias pycharm="charm"
-alias idea="open -a /Applications/MyApps/dev/IntelliJ\ IDEA.app/Contents/MacOS/idea"
-alias osastorm="open -a  /System/Applications/Utilities/Script\ Editor.app/Contents/MacOS/Script\ Editor"
-alias osa="osascript"
-# node package manager
-alias npm="pnpm"
-alias yarn="pnpm"
-alias tsx="pnpm npx tsx"
-# poetry
-poetry() {
-    if [ shell = "$1" ]; then 
-      >&2 printf '%s\n' "(alias) re-routing to poetry env activate"
-        command poetry env activate
-        return 1
-    fi
-    command poetry "$@" 
-}
-
-alias gittree="git ls-files --exclude-standard | sed -e 's;[^/]*/;|   ;g;s;|   \([^| ]\);| \1;'"
-alias gitree="gittree"
-alias ctx="python ~/scripts/py/folder_context.py"
-alias tree="ctx"
-
-# personal aliasses
-alias stevia="/Volumes/stevia"
-
-# git
-g() {
-    if [ $# -eq 0 ]; then
-        git status
-    else
-        git "$@"
-    fi
-}
-
-alias git nuke="git reset HEAD --hard && git clean -fdx"
-alias gl="git log --color --graph --pretty=format:'%Cred%h%Creset -%C(yellow)%d%Creset %s %Cgreen(%cr) %C(bold blue)<%an>%Creset' --abbrev-commit" # includes tags
-alias glf="git log --format=fuller"
-alias gi="git init"
-alias gap="git add -p"
-alias hunk="git add -p" # • y: Stage this hunk • n: Do not stage this hunk • q: Quit; do not stage this hunk nor any of the remaining ones • a: Stage this hunk and all the remaining ones • d: Do not stage this hunk nor any of the remaining ones • s: Split the hunk into smaller ones • e: Manually edit the current hunk • ?: Display help
-# git add: bare 'ga' → `git add -A .`, otherwise passes args through as `git add <args>`
-ga() { if (( $# )); then git add -- "$@"; else git add -A .; fi }
-alias gc='GIT_EDITOR="nvim +startinsert" git commit' # autostart git commit in edit/insert mode 
-alias gd="git diff"
-alias gs="git status -sb"
-alias gb='git checkout $(git branch | fzf)'
-alias gf="git fetch"
-alias gp="git push"
-alias gP="git pull"
-alias m="git checkout main"
-alias s="git checkout stable"
-alias dev="git checkout dev"
-
-
-# spyder auto-generated .bashrc w/ one line (now moved here):
-alias uninstall-spyder=/Users/super/Library/spyder-6/uninstall-spyder.sh
-
-# system default:  mac tahoe 26.1 comes with (only) python3 alias (python3.9.6), uv adds pythonx.x alias
-alias system_python="/usr/bin/python3"
-alias system_pip="/usr/bin/pip3"
-alias python="uv run" # don't use system_python (has annoying warning, see: `import requests`))
-alias py="python"
-# to global install (i.e. sgpt) use python3 (system default)
-# `uv python list` to see all pythons... python3.13 pip3.13 (installed via brew)... installed for Alfred workflow? (or similar i think)... we use for yt-dlp (needs > 3.10, so can't use system, & uv is mostly for local project...)
-# notebook_playground = python3.12 (uv)
-export PATH="$HOME/Library/Python/3.9/bin:$PATH" # system_python modules (like pip, sgpt, etc.)
-
-# auto-activate notebook-playground venv
-GLOBAL_UV_PROJECT="$HOME/proj/py/notebook-playground"
-source "$GLOBAL_UV_PROJECT/.venv/bin/activate" # make uv run, uv pip list all point to notebook_playground globally
-# ¿¿¿¿ will we need to run 'deactivate' if we visit/open term session to a different uv project????
-
-in_uv_project() {
-    pushd "$GLOBAL_UV_PROJECT" > /dev/null || return
-    "$@"
-    popd > /dev/null
-}
-
-pip() {
-    case "$1" in
-        install) shift; in_uv_project uv add "$@" ;;
-        add) shift; in_uv_project uv add "$@" ;;
-        uninstall) shift; in_uv_project uv remove "$@" ;;
-        remove) shift; in_uv_project uv remove "$@" ;;
-        list) in_uv_project uv pip list ;;
-        "") uv ;;
-        *) uv "$@" ;;
-    esac
-}
-
-tmux() {
-  if [[ $1 == "l" ]]; then
-    command tmux ls
-  else
-    command tmux "$@"
-  fi
-}
-
-steep() {
-  brew update
-  brew upgrade
-  brew upgrade --cask
-  brew cleanup
-}
-
-########
-# misc:#
-########
-# (reddit) fileswithext <ext> [max_depth]
-findwithext() {
-	if [ -z "${2}" ]; then
-		find . -type f -name "*.${1}"
-	else
-		find . -maxdepth "${2}" -type f -name "*.${1}"
-	fi
-}
-
-# findwithname <substring> [max_depth]
-findwithname() {
-	if [ -z "${2}" ]; then
-		find . -iname "*${1}*"
-	else
-		find . -maxdepth "${2}" -iname "*${1}*"
-	fi
-}
-
-# clam w/o charger (also prevents u from having to sleep then move mouse to begin clamshell w/ charger (default behavior))
-# you have 3 seconds to close your lid while sleep is disabled, then sleep re-enabled!
-alias clam="sudo pmset disablesleep 1; sleep 3; sudo pmset disablesleep 0"
-
-timer() {
-    # Get start time in seconds with nanoseconds
-    local start=$(date +%s.%N)
-
-    # Graceful exit on Ctrl+C
-    trap 'echo -e "\nStopped."; return' INT
-
-    echo "Timer started. Press Ctrl+C to stop."
-    while true; do
-    local now=$(date +%s.%N)
-
-    # Pass start and now to awk to calculate and format HH:MM:SS.mmm
-    awk -v start="$start" -v now="$now" 'BEGIN {
-        elapsed = now - start;
-        hours = int(elapsed / 3600);
-        minutes = int((elapsed % 3600) / 60);
-        seconds = int(elapsed % 60);
-        millis = int((elapsed - int(elapsed)) * 1000);
-
-        printf "\rElapsed: %02d:%02d:%02d.%03d", hours, minutes, seconds, millis;
-    }'
-
-    sleep 0.25
-    done
-}
-t() {
-    if [ $# -eq 0 ]; then
-        timer
-    else
-        tmux "$@"
-    fi
-}
-
-if [ -f "$HOME/.zshconfig/zsh-ai" ]; then
-    source "$HOME/.zshconfig/zsh-ai"
-fi
-
-alias house-install="~/scripts/shell/house-install"
-
-quick_note() {
-    local timestamp="$(date '+%Y-%m-%d_%H-%M-%S')"
-    local file_name=".vi/$(basename "$PWD")-${timestamp}.md"
-    local containing_folder="$HOME/Documents"
-    local file_path="$containing_folder/$file_name"
-    cd $(printf '%q' "$containing_folder") && vi $(printf '%q' "$file_name")
-}
+[[ -f "$HOME/scripts/shell/find-aliases.sh" ]] && source "$HOME/scripts/shell/find-aliases.sh"
+alias find-aliases="vi $HOME/scripts/shell/find-aliases.sh"
+[[ -f "$HOME/scripts/shell/git-wrapper.sh" ]] && source "$HOME/scripts/shell/git-wrapper.sh"
+[[ -f "$HOME/scripts/shell/python-aliases.sh" ]] && source "$HOME/scripts/shell/python-aliases.sh"
+[[ -f "$HOME/scripts/shell/node-aliases.sh" ]] && source "$HOME/scripts/shell/node-aliases.sh"
+[[ -f "$HOME/scripts/shell/oop.sh" ]] && source "$HOME/scripts/shell/oop.sh"
+[[ -f "$HOME/scripts/shell/scaffold.sh" ]] && source "$HOME/scripts/shell/scaffold.sh"
+[[ -f "$HOME/scripts/shell/quick-note.sh" ]] && source "$HOME/scripts/shell/quick-note.sh"
 alias "/q"="quick_note"
+[[ -f "$HOME/scripts/shell/t.sh" ]] && source "$HOME/scripts/shell/t.sh"
+[[ -f "$HOME/scripts/shell/timer.sh" ]] && source "$HOME/scripts/shell/timer.sh"
+[[ -f "$HOME/scripts/shell/tmux-wrapper.sh" ]] && source "$HOME/scripts/shell/tmux-wrapper.sh"
+[[ -f "$HOME/scripts/shell/trees.sh" ]] && source "$HOME/scripts/shell/trees.sh"
+[[ -f "$HOME/scripts/shell/ai/ai-aliases.sh" ]] && source "$HOME/scripts/shell/ai/ai-aliases.sh"
+alias ai-aliases="vi $HOME/scripts/shell/ai/ai-aliases.sh"
+[[ -f "$HOME/scripts/shell/macos/mac-aliases.sh" ]] && source "$HOME/scripts/shell/macos/mac-aliases.sh"
+alias mac-aliases="vi $HOME/scripts/shell/macos/mac-aliases.sh"
+
+# locations / files
+alias zsha="cd $ZDOTDIR && vi zsh-aliases && gs"
+alias zshai="ai-aliases"
+alias zshmac="mac-aliases"
+alias zshh="cd $ZDOTDIR && vi .zsh_history && gs"
+
+alias vimc="cd $HOME/config/nvim && vi init.lua && gs"
+alias sshc="vi $HOME/.ssh/config"
+
+alias proj="cd $HOME/proj"
+# alias notebook="" # last notebook
+alias notebooks="cd $HOME/proj/py/notebook-playground && gs"
+
