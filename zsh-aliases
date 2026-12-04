@@ -60,3 +60,5 @@ alias proj="cd $HOME/proj"
 # alias notebook="" # last notebook
 alias notebooks="cd $HOME/proj/py/notebook-playground && gs"
 
+alias steviaOS-update='/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/steviaOS/install/HEAD/update.sh)'
+alias steviaos-update='steviaOS-update'
