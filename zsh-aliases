@@ -29,9 +29,16 @@ CYGWIN* | MINGW32* | MSYS* | MINGW*)
 	;;
 esac
 
+[[ -f "$HOME/scripts/shell/location-aliases.sh" ]] && source "$HOME/scripts/shell/location-aliases.sh"
+alias location-aliases="vi $HOME/scripts/shell/location-aliases.sh"
 [[ -f "$HOME/scripts/shell/find-aliases.sh" ]] && source "$HOME/scripts/shell/find-aliases.sh"
 alias find-aliases="vi $HOME/scripts/shell/find-aliases.sh"
+[[ -f "$HOME/scripts/shell/ai/ai-aliases.sh" ]] && source "$HOME/scripts/shell/ai/ai-aliases.sh"
+alias ai-aliases="vi $HOME/scripts/shell/ai/ai-aliases.sh"
+[[ -f "$HOME/scripts/shell/macos/mac-aliases.sh" ]] && source "$HOME/scripts/shell/macos/mac-aliases.sh"
+alias mac-aliases="vi $HOME/scripts/shell/macos/mac-aliases.sh"
 [[ -f "$HOME/scripts/shell/git-wrapper.sh" ]] && source "$HOME/scripts/shell/git-wrapper.sh"
+alias git-wrapper="vi $HOME/scripts/shell/git-wrapper.sh"
 [[ -f "$HOME/scripts/shell/python-aliases.sh" ]] && source "$HOME/scripts/shell/python-aliases.sh"
 [[ -f "$HOME/scripts/shell/node-aliases.sh" ]] && source "$HOME/scripts/shell/node-aliases.sh"
 [[ -f "$HOME/scripts/shell/oop.sh" ]] && source "$HOME/scripts/shell/oop.sh"
@@ -42,23 +49,7 @@ alias "/q"="quick_note"
 [[ -f "$HOME/scripts/shell/timer.sh" ]] && source "$HOME/scripts/shell/timer.sh"
 [[ -f "$HOME/scripts/shell/tmux-wrapper.sh" ]] && source "$HOME/scripts/shell/tmux-wrapper.sh"
 [[ -f "$HOME/scripts/shell/trees.sh" ]] && source "$HOME/scripts/shell/trees.sh"
-[[ -f "$HOME/scripts/shell/ai/ai-aliases.sh" ]] && source "$HOME/scripts/shell/ai/ai-aliases.sh"
-alias ai-aliases="vi $HOME/scripts/shell/ai/ai-aliases.sh"
-[[ -f "$HOME/scripts/shell/macos/mac-aliases.sh" ]] && source "$HOME/scripts/shell/macos/mac-aliases.sh"
-alias mac-aliases="vi $HOME/scripts/shell/macos/mac-aliases.sh"
-
-# locations / files
-alias zsha="cd $ZDOTDIR && vi zsh-aliases && gs"
-alias zshai="ai-aliases"
-alias zshmac="mac-aliases"
-alias zshh="cd $ZDOTDIR && vi .zsh_history && gs"
-
-alias vimc="cd $HOME/config/nvim && vi init.lua && gs"
-alias sshc="vi $HOME/.ssh/config"
-
-alias proj="cd $HOME/proj"
-# alias notebook="" # last notebook
-alias notebooks="cd $HOME/proj/py/notebook-playground && gs"
 
 alias steviaOS-update='/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/steviaOS/install/HEAD/update.sh)'
 alias steviaos-update='steviaOS-update'
+
